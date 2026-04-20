@@ -1,0 +1,101 @@
+const weatherLookup = {
+    0: { desc: "Clear Sky", emoji: "☀️" },
+    1: { desc: "Mainly Clear", emoji: "🌤️" },
+    2: { desc: "Partly Cloudy", emoji: "⛅" },
+    3: { desc: "Overcast", emoji: "☁️" },
+    45: { desc: "Foggy", emoji: "🌫️" },
+    default: { desc: "Cloudy", emoji: "☁️" }
+};
+
+let debounceTimer;
+
+document.getElementById('searchBtn').addEventListener('click', () => {
+    const city = document.getElementById('cityInput').value.trim();
+    
+    if (city.length < 2) {
+        document.getElementById('validationMsg').style.display = 'block';
+        return;
+    }
+    document.getElementById('validationMsg').style.display = 'none';
+
+    clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => executeWeatherSearch(city), 500);
+});
+
+async function executeWeatherSearch(city) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10000);
+
+    const weatherCard = document.getElementById('currentWeather');
+    weatherCard.classList.add('skeleton');
+    document.getElementById('errorBanner').style.display = 'none';
+
+    try {
+        const geoResponse = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${city}`, { signal: controller.signal });
+        if (!geoResponse.ok) throw new Error(`HTTP Error: ${geoResponse.status}`);
+
+        const geoData = await geoResponse.json();
+        if (!geoData.results) {
+            showError("City not found.");
+            return;
+        }
+
+        const { latitude, longitude, name } = geoData.results[0];
+
+        const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current_weather=true&daily=temperature_2m_max,temperature_2m_min,weathercode&timezone=auto`;
+        const weatherResponse = await fetch(weatherUrl, { signal: controller.signal });
+        const weatherData = await weatherResponse.json();
+
+        updateWeatherUI(name, weatherData);
+        fetchLocalTime();
+
+    } catch (error) {
+        showError(error.name === 'AbortError' ? "Request timed out." : error.message);
+    } finally {
+        clearTimeout(timeoutId);
+        weatherCard.classList.remove('skeleton');
+    }
+}
+
+function updateWeatherUI(name, data) {
+    const current = data.current_weather;
+    const lookup = weatherLookup[current.weathercode] || weatherLookup.default;
+
+    document.getElementById('cityName').innerText = name;
+    document.getElementById('temp').innerText = `Temperature: ${current.temperature}°C`;
+    document.getElementById('desc').innerText = `Condition: ${lookup.emoji} ${lookup.desc}`;
+    document.getElementById('wind').innerText = `Wind Speed: ${current.windspeed} km/h`;
+    
+    let forecastHTML = '';
+    for (let i = 0; i < 7; i++) {
+        const dayCode = data.daily.weathercode[i];
+        const dayLookup = weatherLookup[dayCode] || weatherLookup.default;
+        forecastHTML += `
+            <div class="forecast-card">
+                <p>Day ${i + 1}</p>
+                <p style="font-size: 20px;">${dayLookup.emoji}</p>
+                <p>${data.daily.temperature_2m_max[i]}° / ${data.daily.temperature_2m_min[i]}°</p>
+            </div>`;
+    }
+    document.getElementById('forecastRow').innerHTML = forecastHTML;
+}
+
+function fetchLocalTime() {
+    $.getJSON(`https://worldtimeapi.org/api/timezone/Etc/GMT`)
+        .done(function(data) {
+            $('#localTime').text(`Local Time: ${new Date(data.datetime).toLocaleTimeString()}`);
+        })
+        .fail(function() {
+            $('#localTime').text(`Local Time: ${new Date().toLocaleTimeString()}`);
+        })
+        .always(function() {
+            console.log("Request attempt at: " + new Date().toISOString());
+        });
+}
+
+function showError(msg) {
+    const banner = document.getElementById('errorBanner');
+    document.getElementById('errorText').innerText = msg;
+    banner.style.display = 'block';
+    document.getElementById('currentWeather').classList.remove('skeleton');
+}
